@@ -115,7 +115,6 @@ router.getAssignedVehicles = async (req, res) => {
                 message: 'User not found.'
             });
         }
-
         res.status(200).json({
             success: true,
             message: 'Vehicles fetched successfully.',
@@ -148,11 +147,10 @@ router.getFreeVehicles = async (req, res) => {
                 message: 'User not found.'
             });
         }
-console.log(user.vehicles.filter((data) => (!data.assigneddriver)));
         res.status(200).json({
             success: true,
             message: 'Vehicles fetched successfully.',
-            response: user.vehicles.filter((data) => (!data.assigneddriver))
+            response: user.vehicles.filter((data) => (!data.assigneddriver || data.assigneddriver==='not assigned'))
         });
 
     }

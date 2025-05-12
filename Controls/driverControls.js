@@ -83,10 +83,12 @@ router.deleteDriver = async (req, res) => {
         const superadminid = response.ownerid;
         const superAdminObjectId = new ObjectId(response._id)
         const name = response.name
+        const email = response.email
         const updateResponse = await userData.findOne({ 'superadminid': superadminid })
         const updatedVehicles = await updateResponse.vehicles.map((data) => {
-            if (data.assigneddriver === name) {
-                return { ...data, assigneddriver: null }
+            
+            if (data.assigneddriver.name === name && data.assigneddriver.id === email) {
+                return { ...data, assigneddriver: 'not assigned' }
             }
             return data
         })
@@ -161,33 +163,119 @@ router.getDriverByID = async (req, res) => {
             const superadminid = token.superadminid
             const id = await req?.params?.id
             const response = await userData.findById({ '_id': id })
-            console.log('response: ', response);
             if (response) {
                 res.status(200).json({
                     success: true,
                     message: 'Driver details fetched successfully.',
                     data: response
                 });
-                // res.status(200).json({ success: true, message: "Drivers List fetched Successfully!", responseData: response })
             }
             else {
                 res.status(403).json({ success: false, message: "Failed to fetch the Drivers List." })
-
             }
 
         }
         else if (token.role === 'admin') {
             const ownerid = token.ownerid
             const id = await req?.params?.id
-            const response = await userData.find({ '_id': id })
-            console.log('response: ', response);
+            const response = await userData.findById({ '_id': id })
             if (response) {
                 res.status(200).json({
                     success: true,
                     message: 'Driver details fetched successfully.',
                     data: response
                 });
-                // res.status(200).json({ success: true, message: "Drivers List fetched Successfully!", responseData: response })
+            }
+            else {
+                res.status(403).json({ success: false, message: "Something went Wrong!" })
+            }
+        }
+        else {
+            res.status(403).json({ success: false, message: "You are not authorized to use this fuctionality!" })
+        }
+    }
+    catch (err) {
+        console.log(err);
+        res.status(403).json({ success: false, error: err })
+    }
+}
+
+router.editDriverDetailsById = async (req, res) => {
+    try {
+        let alreadyAvailable;
+        const token = jwt.decode(req.headers['authorization'].split(' ')[1]);
+        if (token.role === 'superadmin' || token.role === 'admin') {
+            const selfid = token.role === 'superadmin' ? token.superadminid : token.ownerid
+            const id = await req?.params?.id
+            const response = await userData.findById({ '_id': id })
+            const updateResponse = await userData.updateOne({ _id: id }, { $set: { name: req.body.name, vehiclenumber: req.body.vehicleNumber, email: req.body.email, age: req.body.age, mobile: req.body.mobile, experience: req.body.experience, location: req.body.location, typeofemployee: req.body.typeOfEmployee } })
+            alreadyAvailable = await token.role === 'superadmin' ? await userData.findById({ '_id': token.userId }) : await token.role === 'admin' ? await userData.findOne({ 'superadminid': token.ownerid }) : null
+            if (alreadyAvailable === null) {
+                res.status(403).json({ success: false, message: "Something went Wrong!" })
+            }
+            let vehicleResponse, updatedVehiclesArray
+            if (req.body.newVehicle === 'false') {
+                if (!req.body.vehicleNumber === 'not assigned' && !await alreadyAvailable.vehicles.find((data) => (data.vehiclenumber === req.body.vehicleNumber))) {
+                    res.status(403).json({ success: false, message: "No vehicle found with this Number" })
+                }
+                if (req.body.vehicleNumber === 'not assigned') {
+                    updatedVehiclesArray = await alreadyAvailable.vehicles.map((data) => {
+                        if (data.vehiclenumber === response.vehiclenumber && data.assigneddriver !== 'not assigned') {
+                            data.assigneddriver = "not assigned"
+                        }
+                        return data
+                    })
+                }
+                else if (req.body.vehicleNumber !== 'not assigned') {
+                    if (response.vehiclenumber === 'not assigned') {
+                        updatedVehiclesArray = await alreadyAvailable.vehicles.map((data) => {
+                            if (data.vehiclenumber === req.body.vehicleNumber) {
+                                data.assigneddriver = {
+                                    name: req.body.name,
+                                    id: req.body.email
+                                }
+                            }
+                            return data;
+                        })
+                    }
+                    else if (response.vehiclenumber !== 'not assigned') {
+                        updatedVehiclesArray = await alreadyAvailable.vehicles.map((data) => {
+                            if (data.vehiclenumber === req.body.vehicleNumber) {
+                                data.assigneddriver = {
+                                    name: req.body.name,
+                                    id: req.body.email
+                                }
+                            }
+                            else if (data.vehiclenumber === response.vehiclenumber) {
+                                data.assigneddriver = 'not assigned'
+                            }
+                            return data;
+                        })
+                    }
+                }
+                vehicleResponse = await userData.updateOne({ _id: alreadyAvailable._id }, { $set: { vehicles: updatedVehiclesArray } })
+
+            }
+            else if (req.body.newVehicle === 'true') {
+                const checkAvailability = await alreadyAvailable.vehicles?.find((data) => (data.vehiclenumber === req.body.vehicleNumber))
+                if (checkAvailability) {
+                    res.status(403).json({ success: false, message: "Vehicle Not comes under new Vehicle." })
+                }
+                else {
+                    await alreadyAvailable.vehicles.push({
+                        vehiclenumber: req.body.vehicleNumber,
+                        assigneddriver: { name: req.body.name, id: req.body.email }
+                    })
+                    const updatedVehiclesArray = await [...alreadyAvailable.vehicles]
+                    vehicleResponse = await userData.updateOne({ _id: alreadyAvailable._id }, { $set: { vehicles: updatedVehiclesArray } })
+                }
+            }
+            if (updateResponse.modifiedCount > 0 || vehicleResponse.modifiedCount > 0) {
+                res.status(200).json({
+                    success: true,
+                    message: 'Driver details fetched successfully.',
+                    data: updateResponse
+                });
             }
             else {
                 res.status(403).json({ success: false, message: "Something went Wrong!" })
@@ -197,8 +285,7 @@ router.getDriverByID = async (req, res) => {
             res.status(403).json({ success: false, message: "You are not authorized to use this fuctionality!" })
 
         }
-    }
-    catch (err) {
+    } catch (err) {
         console.log(err);
         res.status(403).json({ success: false, error: err })
     }
