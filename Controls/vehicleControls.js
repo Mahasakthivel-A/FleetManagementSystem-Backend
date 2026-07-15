@@ -1,6 +1,6 @@
 const express = require('express');
 const router = express.Router();
-const userData = require('./../Modals/UserModal')
+const userData = require('./../Models/UserModal')
 const jwt = require('jsonwebtoken')
 
 router.addVehicle = async (req, res) => {
