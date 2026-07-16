@@ -1,7 +1,7 @@
 const express = require('express');
 const router = express.Router()
 const jwt = require('jsonwebtoken');
-const userData = require('./../Modals/UserModal')
+const userData = require('./../Models/UserModal')
 const { ObjectId } = require('mongoose').Types;
 
 

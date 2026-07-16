@@ -1,113 +1,103 @@
 const express = require('express');
 const router = express.Router();
 const mongoose = require("mongoose");
-const user = require('../Modals/UserModal')
+const user = require('../Models/UserModal')
 const bcrypt = require('bcrypt');
 const jwt = require('jsonwebtoken');
 
 router.register = async (req, res) => {
     const data = Object.fromEntries(
-        Object.entries(req.body).map(([key, value]) => [key, value])
+        Object.entries(req.body || {}).map(([key, value]) => [key, value])
     );
     const { name, email, password, superadminid, adminid, location, mobile, role, typeOfVehicle, typeOfEmployee, vehicleNumber, age, experience, newVehicle } = data;
 
+    if (!name || !email || !password || !role) {
+        return res.status(400).json({ success: false, message: 'Name, email, password and role are required.' });
+    }
+
     try {
-        const existing = await user.findOne({ 'email': email })
+        const normalizedEmail = String(email).toLowerCase();
+        const existing = await user.findOne({ email: normalizedEmail });
         if (existing) {
-            return res.status(403).json({ message: 'User already exists with this email.' });
+            return res.status(409).json({ success: false, message: 'User already exists with this email.' });
         }
-        const hashedPassword = await bcrypt.hash(req.body.password, 10);
-        let profile, alreadyAvailable, result
-        const mySuperAdminId = await email.split("@")[0] + "_superadmin_fms"
-        const myAdminId = await email.split("@")[0] + "_admin_fms"
-        if (adminid) {
-            profile = (role === 'admin') ? {
-                name, email, password: hashedPassword, role, location, mobile, ownerid: superadminid, adminid: myAdminId, createdby: adminid
-            } : {
-                name, email, password: hashedPassword, role, location, mobile, ownerid: superadminid, createdby: adminid, typeofvehicle: typeOfVehicle, typeofemployee: typeOfEmployee, age: age, experience: experience, vehiclenumber: vehicleNumber
+
+        const hashedPassword = await bcrypt.hash(String(password), 10);
+        const normalizedRole = String(role).toLowerCase();
+        const mySuperAdminId = `${normalizedEmail.split('@')[0]}_superadmin_fms`;
+        const myAdminId = `${normalizedEmail.split('@')[0]}_admin_fms`;
+        const parentSuperAdminId = superadminid || (normalizedRole === 'superadmin' ? mySuperAdminId : undefined);
+
+        let profile = {
+            name,
+            email: normalizedEmail,
+            password: hashedPassword,
+            role: normalizedRole,
+            location,
+            mobile,
+            createdby: parentSuperAdminId || normalizedEmail,
+        };
+
+        if (normalizedRole === 'superadmin') {
+            profile.superadminid = mySuperAdminId;
+            profile.createdby = mySuperAdminId;
+        } else if (normalizedRole === 'admin') {
+            if (!parentSuperAdminId) {
+                return res.status(400).json({ success: false, message: 'Super admin ID is required to create an admin.' });
             }
-            alreadyAvailable = await user.findOne({ 'superadminid': superadminid })
-            if (alreadyAvailable) {
-                if (role === 'tenant' && vehicleNumber && newVehicle === 'false') {
-                    const updatedVehicles = alreadyAvailable.vehicles.map((data) => {
-                        if (data.vehiclenumber === vehicleNumber) {
-                            data.assigneddriver = {name: name,id:email}
-                        }
-                        return data
+            profile.ownerid = parentSuperAdminId;
+            profile.createdby = parentSuperAdminId;
+            profile.adminid = myAdminId;
+        } else {
+            if (!parentSuperAdminId) {
+                return res.status(400).json({ success: false, message: 'Super admin ID is required to create a tenant.' });
+            }
+
+            profile.ownerid = parentSuperAdminId;
+            profile.createdby = parentSuperAdminId;
+            profile.typeofvehicle = typeOfVehicle;
+            profile.typeofemployee = typeOfEmployee;
+            profile.age = age;
+            profile.experience = experience;
+            profile.vehiclenumber = vehicleNumber;
+
+            const existingSuperAdmin = await user.findOne({ superadminid: parentSuperAdminId });
+            if (!existingSuperAdmin) {
+                return res.status(404).json({ success: false, message: 'Super admin not found.' });
+            }
+
+            const currentVehicles = Array.isArray(existingSuperAdmin.vehicles) ? existingSuperAdmin.vehicles : [];
+            if (vehicleNumber) {
+                if (newVehicle === 'true') {
+                    const alreadyAssigned = currentVehicles.some((data) => data.vehiclenumber === vehicleNumber);
+                    if (alreadyAssigned) {
+                        return res.status(409).json({ success: false, message: 'Vehicle with this number is already available.' });
+                    }
+                    currentVehicles.push({
+                        vehiclenumber: vehicleNumber,
+                        assigneddriver: { name, id: normalizedEmail },
                     });
-                    result = await user.updateOne({ _id: alreadyAvailable._id }, { $set: { vehicles: updatedVehicles } })
-
-                }
-                else if (role === 'tenant' && vehicleNumber && newVehicle === 'true') {
-                    const checkAvailability = await alreadyAvailable.vehicles?.find((data) => (data.vehiclenumber === vehicleNumber))
-                    if (checkAvailability) {
-                        res.status(403).json({ success: false, message: "Vehicle with this number already Available." })
-                    }
-                    else {
-                        await alreadyAvailable.vehicles?.push({
-                            vehiclenumber: vehicleNumber,
-                            assigneddriver:  {name: name,id:email}
-                        })
-                        result = await user.updateOne({ _id: alreadyAvailable._id }, { $set: { vehicles: alreadyAvailable.vehicles } })
-                    }
-                }
-            }
-        }
-        else {
-            profile = (role === 'superadmin') ? {
-                name, email, password: hashedPassword, role, location, mobile, createdby: superadminid, superadminid: mySuperAdminId
-            } : (role === 'admin') ? {
-                name, email, password: hashedPassword, role, location, mobile, ownerid: superadminid, createdby: superadminid, adminid: myAdminId
-            } : {
-                name, email, password: hashedPassword, role, location, mobile, ownerid: superadminid, createdby: superadminid, typeofvehicle: typeOfVehicle, typeofemployee: typeOfEmployee, age: age, experience: experience, vehiclenumber: vehicleNumber
-            }
-            alreadyAvailable = await user.findOne({ 'superadminid': superadminid })
-            if (alreadyAvailable) {
-                if (role === 'tenant' && vehicleNumber && (newVehicle === 'false' || !newVehicle)) {
-                    const updatedVehicles = alreadyAvailable.vehicles.map((data) => {
+                    await user.updateOne({ _id: existingSuperAdmin._id }, { $set: { vehicles: currentVehicles } });
+                } else {
+                    const updatedVehicles = currentVehicles.map((data) => {
                         if (data.vehiclenumber === vehicleNumber) {
-                            data.assigneddriver =  {name: name,id:email}
+                            data.assigneddriver = { name, id: normalizedEmail };
                         }
-                        return data
+                        return data;
                     });
-                    result = await user.updateOne({ _id: alreadyAvailable._id }, { $set: { vehicles: updatedVehicles } })
-
-                }
-                else if (role === 'tenant' && vehicleNumber && newVehicle === 'true') {
-                      const checkAvailability = await alreadyAvailable.vehicles?.find((data) => (data.vehiclenumber === vehicleNumber))
-                    if (checkAvailability) {
-                        res.status(403).json({ success: false, message: "Vehicle with this number already Available." })
-                    }
-                    else {
-                        alreadyAvailable.vehicles.push({
-                            vehiclenumber: vehicleNumber,
-                            assigneddriver:  {name: name,id:email}
-                        })
-                        result = await user.updateOne({ _id: alreadyAvailable._id }, { $set: { vehicles: alreadyAvailable.vehicles } })
-                    }
+                    await user.updateOne({ _id: existingSuperAdmin._id }, { $set: { vehicles: updatedVehicles } });
                 }
             }
         }
-        if (alreadyAvailable && vehicleNumber && result.modifiedCount > 0) {
-            const newUser = await new user(profile);
-            await newUser.save();
-            res.status(201).json({ success: true, message: 'User registered successfully.' });
-        }
-        else if(alreadyAvailable && vehicleNumber){
-            const newUser = await new user(profile);
-            await newUser.save();
-            res.status(201).json({ success: true, message: 'User registered successfully.' });
-        }
-        else {
-            res.status(403).json({ success: true, message: 'Admin ID not available' });
 
-        }
-    }
-    catch (error) {
+        const newUser = new user(profile);
+        await newUser.save();
+        return res.status(201).json({ success: true, message: 'User registered successfully.' });
+    } catch (error) {
         console.error('Error registering user:', error);
-        res.status(500).json({ message: 'Server error. Please try again later.' });
+        return res.status(500).json({ success: false, message: 'Server error. Please try again later.', error: error.message });
     }
-}
+};
 
 router.login = async (req, res) => {
     const { email, password } = req.body;
